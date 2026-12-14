@@ -130,16 +130,16 @@ describe("AuthService", () => {
           "email_accounts.read",
           "email_campaigns.manage",
           "seo.manage",
+          "site_settings.manage",
         ]),
       }),
     );
     const result = await service.validateSessionToken("token");
-    // Least privilege (QA IB-08): an editor must not administer users/settings/senders or send mail.
+    // Least privilege (QA IB-08): an editor must not administer users/senders or send mail.
     for (const forbidden of [
       "email_campaign_logs.read",
       "activity.read",
       "users.manage",
-      "site_settings.manage",
       "email_accounts.manage",
       "email_campaigns.send",
     ]) {

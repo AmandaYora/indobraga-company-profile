@@ -35,15 +35,16 @@ const ADMIN_PERMISSIONS: Permission[] = [
 
 /**
  * Least privilege for the "Editor Konten" role (QA IB-08). An editor manages
- * website content, media, leads and email *drafts/templates*, but must not be
- * able to administer accounts, change site-wide settings, reconfigure sender
- * accounts or send email — those stay with the Super Admin.
+ * website content, website settings (brand, contact details, SEO, logos), media,
+ * leads and email *drafts/templates*, but must not be able to administer accounts,
+ * reconfigure sender accounts or send email — those stay with the Super Admin.
+ * Website settings were opened to editors at the owner's request; every change is
+ * still audit-logged as `site-settings.update`.
  */
 const CONTENT_EDITOR_EXCLUDED_PERMISSIONS = new Set<Permission>([
   "email_campaign_logs.read",
   "activity.read",
   "users.manage",
-  "site_settings.manage",
   "email_accounts.manage",
   "email_campaigns.send",
 ]);

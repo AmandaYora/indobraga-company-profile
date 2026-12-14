@@ -232,15 +232,23 @@ describe("Admin Content API", () => {
     await app.close();
   });
 
-  it("forbids content editors from reading or changing site-wide settings (QA IB-08)", async () => {
+  it("lets content editors read and change site-wide settings, with an audit trail", async () => {
     const editor = await login(httpServer, EDITOR_EMAIL);
+    const editorUser = await prisma.user.findUniqueOrThrow({ where: { email: EDITOR_EMAIL } });
 
-    await editor.agent.get("/api/v1/admin/site-settings").expect(403);
-    await editor.agent
+    await editor.agent.get("/api/v1/admin/site-settings").expect(200);
+    const response = await editor.agent
       .patch("/api/v1/admin/site-settings")
       .set("x-csrf-token", editor.csrfToken)
       .send({ seo_title: `${PREFIX} Editor SEO` })
-      .expect(403);
+      .expect(200);
+    expect(bodyData(response.body).seo_title).toBe(`${PREFIX} Editor SEO`);
+
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: "site-settings.update", actorUserId: editorUser.id },
+      orderBy: { id: "desc" },
+    });
+    expect(audit).not.toBeNull();
   });
 
   it("normalises the WhatsApp number saved from settings (QA IB-01)", async () => {

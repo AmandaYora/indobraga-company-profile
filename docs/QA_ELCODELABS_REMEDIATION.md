@@ -25,7 +25,8 @@ harus dilakukan manual di server.
    ```
    Hasil yang benar: `server: nginx` (tanpa versi) dan semua header keamanan muncul.
 3. **Akun**: peran *Editor Konten* kini dibatasi (IB-08). Akun `support@indobraga.com` (Editor Konten) tidak lagi
-   bisa membuka Pengaturan Website, Pengguna Admin, Akun Pengirim Email, dan tidak bisa mengirim email. Pekerjaan
+   bisa membuka Pengguna Admin, Akun Pengirim Email, dan tidak bisa mengirim email (Pengaturan Website tetap
+   bisa dikelola editor; setiap perubahan diaudit). Pekerjaan
    itu dilakukan akun **Super Admin**. Pastikan Indobraga memegang minimal satu akun Super Admin sebelum deploy.
 4. **Variabel lingkungan baru** (opsional, ada default; lihat `apps/api/.env.example`):
    `MEDIA_ORPHAN_TTL_HOURS`, `MEDIA_CLEANUP_POLL_MS`, `REVALIDATION_WORKER_POLL_MS`, `REVALIDATION_RETENTION_DAYS`.
@@ -42,7 +43,7 @@ harus dilakukan manual di server.
 | IB-05 | Sedang | Widget WhatsApp: validasi nomor di browser (aturan sama dengan API), error di samping field, **tidak membuka WhatsApp bila prospek gagal tersimpan**. DTO telepon memakai `IsPhoneNumberId` (menolak `0812`, `abcdefghij`, 7 digit). | Unit + uji browser. |
 | IB-06 | Sedang | Server menolak status Tayang tanpa logo (buat, ubah, dan tombol Tayangkan di daftar) dengan error pada field `logo_media_id`; form menandai field lebih dulu. | Unit + e2e + uji browser. |
 | IB-07 | Sedang | Header keamanan (CSP, X-Frame-Options, HSTS, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, COOP) dikirim aplikasi web pada build produksi (`vite.config.ts`); snippet nginx untuk `server_tokens off` + header pada aset statis (`ops/nginx/`). Opsi SMTP "Tanpa enkripsi" dihapus dari API dan UI. | `curl -I` pada build produksi; e2e (`smtp_security: none` -> 400). Bagian nginx **perlu diterapkan di server** (lihat atas). |
-| IB-08 | Sedang | Editor Konten kehilangan `users.manage`, `site_settings.manage`, `email_accounts.manage`, `email_campaigns.send`. Menu sidebar mengikuti hak akses. Tombol nonaktifkan untuk akun sendiri disembunyikan; server menolak menonaktifkan akun sendiri dan **akun aktif terakhir** (peran apa pun). | Unit + e2e + uji browser (menu editor vs super admin). |
+| IB-08 | Sedang | Editor Konten kehilangan `users.manage`, `email_accounts.manage`, `email_campaigns.send` (`site_settings.manage` kemudian dikembalikan ke editor atas permintaan pemilik; perubahan tetap diaudit). Menu sidebar mengikuti hak akses. Tombol nonaktifkan untuk akun sendiri disembunyikan; server menolak menonaktifkan akun sendiri dan **akun aktif terakhir** (peran apa pun). | Unit + e2e + uji browser (menu editor vs super admin). |
 | IB-09 | Sedang | Form melacak file yang diunggah; **Batal/tutup** (atau penggantian gambar) langsung menghapusnya. Cadangan di server: sapuan terjadwal `MediaCleanupWorker` menghapus media tanpa relasi lebih tua dari 24 jam (kecuali arsip). | Unit + e2e (DB nyata) + uji browser (file terhapus saat Batal). |
 | IB-10 | Sedang | API mengembalikan `details` per field (juga untuk field wajib & aturan publish); komponen `Field` menampilkan pesan di bawah input, `aria-invalid`, `aria-required`, fokus ke field pertama yang salah. Diterapkan di semua form konten, Pengaturan, Pengguna, Akun Email, Template, dan Kirim Email. | Unit + uji browser. |
 | IB-11 | Rendah | `TablePagination` kini menampilkan `start` apa adanya (sebelumnya +1 ganda): "1-10 dari 39", "11-20", "1-1 dari 1". | Test + uji browser. |

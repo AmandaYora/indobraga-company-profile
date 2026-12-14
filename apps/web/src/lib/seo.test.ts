@@ -57,6 +57,17 @@ describe("SEO helpers", () => {
     ]);
   });
 
+  it("escapes JSON-LD so stored text cannot close the script tag (QA A0)", () => {
+    const [script] = structuredDataScripts([
+      { description: "Ringkasan </script><script>alert(1)</script> & <b>" },
+    ]);
+    expect(script.children).not.toMatch(/[<>&]/);
+    expect(script.children).not.toContain("</script");
+    expect(JSON.parse(script.children)).toEqual({
+      description: "Ringkasan </script><script>alert(1)</script> & <b>",
+    });
+  });
+
   it("builds article JSON-LD with canonical article URL and image", () => {
     expect(
       articleJsonLd({

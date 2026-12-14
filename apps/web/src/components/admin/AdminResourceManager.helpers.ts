@@ -95,38 +95,78 @@ function isAdminMediaPreview(value: unknown): value is AdminMedia {
   );
 }
 
-export function normalizePayload(values: Record<string, FieldValue>, fields: ResourceField[]) {
+export type NormalizePayloadOptions = {
+  /**
+   * Editing an existing item: send `null` for optional text fields the admin emptied, so the
+   * backend clears them. Omitting them would mean "unchanged" and the old text would stay
+   * live while the admin is told the save succeeded (QA D2).
+   */
+  clearEmptyOptionalText?: boolean;
+};
+
+function isClearableTextField(field: ResourceField | undefined): field is ResourceField {
+  return (
+    field !== undefined &&
+    (field.type === undefined || field.type === "text" || field.type === "textarea") &&
+    !field.required &&
+    !field.requiredWhenPublished &&
+    // An empty slug is regenerated from the title by the backend, never cleared.
+    field.name !== "slug"
+  );
+}
+
+/**
+ * The API returns paragraph content as a string array. An untouched textarea keeps that
+ * array, and `String(["p1", "p2"])` would merge every paragraph into one "p1,p2" (QA D1).
+ */
+function toParagraphs(value: FieldValue): string[] {
+  const parts = Array.isArray(value)
+    ? value.map((item) => String(item))
+    : String(value).split(/\n+/);
+
+  return parts.map((item) => item.trim()).filter(Boolean);
+}
+
+const OMIT = Symbol("omit");
+
+function normalizeFieldValue(
+  field: ResourceField | undefined,
+  value: FieldValue,
+  options: NormalizePayloadOptions,
+): unknown {
+  if (value === "" || value === undefined || value === null) {
+    return options.clearEmptyOptionalText && isClearableTextField(field) ? null : OMIT;
+  }
+  if (field?.type === "paragraphs") {
+    return toParagraphs(value);
+  }
+  if (field?.type === "select" && field.valueType === "number") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : OMIT;
+  }
+
+  return value;
+}
+
+export function normalizePayload(
+  values: Record<string, FieldValue>,
+  fields: ResourceField[],
+  options: NormalizePayloadOptions = {},
+) {
   const fieldMap = new Map(fields.map((field) => [field.name, field]));
-  return Object.entries(values).reduce<Record<string, unknown>>((payload, [key, value]) => {
+  const payload: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(values)) {
     const field = fieldMap.get(key);
-
     if (!field && key !== "status") {
-      return payload;
+      continue;
     }
-
-    if (value === "" || value === undefined || value === null) {
-      return payload;
+    const normalized = normalizeFieldValue(field, value, options);
+    if (normalized !== OMIT) {
+      payload[key] = normalized;
     }
+  }
 
-    if (field?.type === "paragraphs") {
-      payload[key] = String(value)
-        .split(/\n+/)
-        .map((item) => item.trim())
-        .filter(Boolean);
-      return payload;
-    }
-
-    if (field?.type === "select" && field.valueType === "number") {
-      const parsed = Number(value);
-      if (Number.isFinite(parsed)) {
-        payload[key] = parsed;
-      }
-      return payload;
-    }
-
-    payload[key] = value;
-    return payload;
-  }, {});
+  return payload;
 }
 
 function isEmptyValue(value: unknown): boolean {

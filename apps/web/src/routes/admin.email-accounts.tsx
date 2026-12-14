@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { ErrorState, LoadingState } from "@/components/admin/ApiState";
+import { openPendingWindow } from "@/lib/pending-window";
 import { ConfirmDialog, CrudModal, Field, Select, TextInput } from "@/components/admin/CrudModal";
 import { EmptyState, TablePagination } from "@/components/admin/Pagination";
 import {
@@ -26,6 +27,7 @@ import {
 import { getErrorMessage, useApiQuery } from "@/hooks/use-api-query";
 import { fieldErrorsFromError, hasFieldErrors, type FieldErrors } from "@/lib/form-errors";
 import type { EmailAccount } from "@/lib/api-models";
+import { consentWindowFor, googleOAuthRequest } from "./-admin.email-accounts.helpers";
 import { adminEmailAccountsApi, type SmtpAccountPayload } from "@/lib/api-services";
 
 export const Route = createFileRoute("/admin/email-accounts")({ component: EmailAccountsPage });
@@ -89,12 +91,15 @@ function EmailAccountsPage() {
   }, [pageSize, provider, query]);
 
   const openGoogleOAuth = async () => {
+    // Reserve the tab inside the click so popup blockers allow it (QA D6).
+    const consentWindow = openPendingWindow();
     try {
-      const result = await adminEmailAccountsApi.googleOAuthUrl(googleForm);
-      window.open(result.authorization_url, "_blank", "noopener,noreferrer");
+      const result = await adminEmailAccountsApi.googleOAuthUrl(googleOAuthRequest(googleForm));
+      consentWindow.go(result.authorization_url);
       toast.success("Halaman izin Google dibuka");
       setOpenForm(null);
     } catch (error) {
+      consentWindow.cancel();
       toast.error("Hubungkan Google gagal dimulai", {
         description: getErrorMessage(error, { action: "save" }),
       });
@@ -119,12 +124,14 @@ function EmailAccountsPage() {
   };
 
   const reconnect = async (account: EmailAccount) => {
+    const consentWindow = consentWindowFor(account);
     try {
       const result = await adminEmailAccountsApi.reconnect(account.id);
       if ("authorization_url" in result) {
-        window.open(result.authorization_url, "_blank", "noopener,noreferrer");
+        consentWindow.go(result.authorization_url);
         toast.success("Halaman izin ulang Google dibuka");
       } else {
+        consentWindow.cancel();
         if (result.valid) {
           toast.success(result.message);
         } else {
@@ -133,6 +140,7 @@ function EmailAccountsPage() {
         accounts.reload();
       }
     } catch (error) {
+      consentWindow.cancel();
       toast.error("Hubungkan ulang gagal", {
         description: getErrorMessage(error, { action: "save" }),
       });

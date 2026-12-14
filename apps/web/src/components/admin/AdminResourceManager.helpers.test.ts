@@ -39,6 +39,48 @@ describe("AdminResourceManager helpers", () => {
     });
   });
 
+  it("keeps every paragraph when news content comes back from the API untouched (QA D1)", () => {
+    expect(
+      normalizePayload(
+        { name: "Berita", content: ["Paragraf satu, dengan koma.", "  Paragraf dua  ", ""] },
+        fields,
+      ),
+    ).toEqual({
+      name: "Berita",
+      content: ["Paragraf satu, dengan koma.", "Paragraf dua"],
+    });
+    expect(normalizePayload({ content: "Satu\n\nDua\nTiga" }, fields)).toEqual({
+      content: ["Satu", "Dua", "Tiga"],
+    });
+  });
+
+  it("clears emptied optional text fields only when editing (QA D2)", () => {
+    const editFields: ResourceField[] = [
+      { name: "title", label: "Judul", required: true },
+      { name: "slug", label: "Slug" },
+      { name: "cta_label", label: "Label CTA" },
+      { name: "subtitle", label: "Subjudul", type: "textarea" },
+      { name: "content", label: "Konten", type: "paragraphs", requiredWhenPublished: true },
+      { name: "sort_order", label: "Urutan", type: "number" },
+      { name: "media_file_id", label: "Media", type: "media" },
+    ];
+    const values = {
+      title: "",
+      slug: "",
+      cta_label: "",
+      subtitle: null,
+      content: "",
+      sort_order: "",
+      media_file_id: null,
+    };
+
+    expect(normalizePayload(values, editFields, { clearEmptyOptionalText: true })).toEqual({
+      cta_label: null,
+      subtitle: null,
+    });
+    expect(normalizePayload(values, editFields)).toEqual({});
+  });
+
   it("omits empty values while preserving valid false and zero values", () => {
     expect(
       normalizePayload(
@@ -122,5 +164,4 @@ describe("AdminResourceManager helpers", () => {
     });
     expect(validateRequiredFields({ media_file_ids: [1] }, fields)).toEqual({});
   });
-
 });

@@ -300,21 +300,17 @@ describe("QA hardening (Elcodelabs report)", () => {
     expect(await prisma.mediaFile.findUnique({ where: { id: used.id } })).not.toBeNull();
   });
 
-  it("IB-08: an editor cannot administer users, settings, senders or send mail", async () => {
+  it("IB-08: an editor cannot administer users, senders or send mail, but can manage settings", async () => {
     const me = await editor.agent.get("/api/v1/auth/me");
     expect(me.status).toBe(200);
     const permissions = (data(me.body).user as { permissions: string[] }).permissions;
-    for (const forbidden of [
-      "users.manage",
-      "site_settings.manage",
-      "email_accounts.manage",
-      "email_campaigns.send",
-    ]) {
+    for (const forbidden of ["users.manage", "email_accounts.manage", "email_campaigns.send"]) {
       expect(permissions).not.toContain(forbidden);
     }
     expect(permissions).toContain("content.manage");
+    expect(permissions).toContain("site_settings.manage");
 
     expect((await editor.agent.get("/api/v1/admin/users")).status).toBe(403);
-    expect((await editor.agent.get("/api/v1/admin/site-settings")).status).toBe(403);
+    expect((await editor.agent.get("/api/v1/admin/site-settings")).status).toBe(200);
   });
 });

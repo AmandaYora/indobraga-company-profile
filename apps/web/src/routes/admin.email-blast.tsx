@@ -32,6 +32,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Card, GhostButton, PageTitle, PrimaryButton } from "@/components/admin/ui";
 import { getErrorMessage, useApiQuery } from "@/hooks/use-api-query";
+import { useSingleFlight } from "@/hooks/use-single-flight";
+import { isApiClientError } from "@/lib/api";
+import {
+  buildTemplateSheet,
+  downloadTemplate as downloadTemplateFile,
+  readFirstSheetRows,
+} from "@/lib/recipient-spreadsheet";
 import type { EmailTemplate } from "@/lib/api-models";
 import { clearFieldError, type FieldErrors } from "@/lib/form-errors";
 import {
@@ -48,6 +55,7 @@ import {
   collectBlastErrors,
   buildSingleTitle,
   findMissingTemplateVariables,
+  describeRecipientError,
   renderTemplate,
   resolveBodyPayload,
   selectedAccountLabel,
@@ -82,6 +90,8 @@ function EmailBlastPage() {
   const [openSaveTemplate, setOpenSaveTemplate] = useState(false);
   const [templateName, setTemplateName] = useState("");
   const [draftId, setDraftId] = useState<number | null>(null);
+  const sendFlight = useSingleFlight();
+  const sending = sendFlight.pending;
   const [content, setContent] = useState<EmailContentForm>({
     email_account_id: "",
     subject: "",
@@ -191,7 +201,7 @@ function EmailBlastPage() {
       return draft.id;
     } catch (error) {
       toast.error("Draf gagal disimpan", {
-        description: getErrorMessage(error, { action: "save" }),
+        description: bulkDraftErrorMessage(error, importState.validRows),
       });
       return null;
     }
@@ -218,25 +228,30 @@ function EmailBlastPage() {
     setOpenConfirm(true);
   };
 
-  const sendCampaign = async () => {
-    const id = draftId ?? (await saveDraft());
-    if (!id) {
-      return;
-    }
+  // One send at a time (QA BULK-4): a double click used to create a second draft or
+  // fire a second send while the first request was still in flight.
+  const sendCampaign = () =>
+    sendFlight.run(async () => {
+      try {
+        const id = draftId ?? (await saveDraft());
+        if (!id) {
+          return;
+        }
 
-    try {
-      await adminEmailCampaignApi.send(id);
-      toast.success(tab === "single" ? "Email mulai dikirim" : "Email massal mulai dikirim");
-      setOpenConfirm(false);
-    } catch (error) {
-      toast.error("Email gagal dikirim", {
-        description: getErrorMessage(error, { action: "send" }),
-      });
-    }
-  };
+        await adminEmailCampaignApi.send(id);
+        toast.success(tab === "single" ? "Email mulai dikirim" : "Email massal mulai dikirim");
+      } catch (error) {
+        toast.error("Email gagal dikirim", {
+          description: getErrorMessage(error, { action: "send" }),
+        });
+      } finally {
+        setOpenConfirm(false);
+      }
+    });
 
   const handleRecipientFile = async (file: File | undefined) => {
     setDraftId(null);
+    clearErrors("recipients");
     if (!file) {
       return;
     }
@@ -250,9 +265,7 @@ function EmailBlastPage() {
     }
 
     try {
-      const { default: readXlsxFile } = await import("read-excel-file/browser");
-      const rows = await readXlsxFile(file);
-      setImportState(buildRecipientImport(rows as unknown as unknown[][], file.name));
+      setImportState(buildRecipientImport(await readFirstSheetRows(file), file.name));
     } catch {
       setImportState({
         ...EMPTY_IMPORT,
@@ -264,23 +277,10 @@ function EmailBlastPage() {
 
   const downloadTemplate = async () => {
     try {
-      const { default: writeXlsxFile } = await import("write-excel-file/browser");
-      const header = RECIPIENT_TEMPLATE_HEADERS.map((label) => ({
-        value: label,
-        fontWeight: "bold",
-        type: String,
-      }));
-      const sampleRows = RECIPIENT_TEMPLATE_SAMPLE.map((row) =>
-        row.map((cell) => ({ value: cell, type: String })),
+      await downloadTemplateFile(
+        buildTemplateSheet(RECIPIENT_TEMPLATE_HEADERS, RECIPIENT_TEMPLATE_SAMPLE),
+        "template-penerima-email-indobraga.xlsx",
       );
-      // write-excel-file's published types omit the browser `fileName` download option.
-      const writeTemplate = writeXlsxFile as unknown as (
-        rows: unknown,
-        options: { fileName: string },
-      ) => Promise<void>;
-      await writeTemplate([header, ...sampleRows], {
-        fileName: "template-penerima-email-indobraga.xlsx",
-      });
     } catch {
       toast.error("Template gagal diunduh", { description: "Coba ulangi sebentar lagi." });
     }
@@ -358,19 +358,13 @@ function EmailBlastPage() {
         title="Kirim Email"
         desc="Kirim email ke satu penerima (Single) atau ke banyak penerima sekaligus dari file Excel (Massal) dengan akun pengirim yang terhubung."
         action={
-          <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
-            {tab === "bulk" && (
-              <GhostButton onClick={saveDraft}>
-                <Save className="h-4 w-4" /> Simpan Draf
-              </GhostButton>
-            )}
-            <GhostButton onClick={() => setOpenPreview(true)}>
-              <Eye className="h-4 w-4" /> Pratinjau
-            </GhostButton>
-            <PrimaryButton onClick={requestSend}>
-              <Send className="h-4 w-4" /> Kirim Email
-            </PrimaryButton>
-          </div>
+          <BlastActions
+            showSaveDraft={tab === "bulk"}
+            sending={sending}
+            onSaveDraft={saveDraft}
+            onPreview={() => setOpenPreview(true)}
+            onSend={requestSend}
+          />
         }
       />
 
@@ -548,7 +542,9 @@ function EmailBlastPage() {
             : "Email akan mulai dikirim ke penerima valid. Pengiriman yang sudah berjalan tidak dapat dibatalkan."
         }
         confirmLabel="Kirim"
+        pendingLabel="Mengirim..."
         destructive={false}
+        pending={sending}
         onConfirm={sendCampaign}
       />
 
@@ -677,7 +673,12 @@ function XlsxRecipientPanel({
         type="file"
         accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         className="hidden"
-        onChange={(event) => onFileChange(event.target.files?.[0])}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          // Reset so picking the same (corrected) file again still fires onChange.
+          event.target.value = "";
+          onFileChange(file);
+        }}
       />
       <button
         type="button"
@@ -738,6 +739,47 @@ function XlsxRecipientPanel({
           )}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function bulkDraftErrorMessage(error: unknown, validRows: number[] | undefined) {
+  const details = isApiClientError(error) ? error.details : undefined;
+
+  return describeRecipientError(details, validRows) ?? getErrorMessage(error, { action: "save" });
+}
+
+function BlastActions({
+  showSaveDraft,
+  sending,
+  onSaveDraft,
+  onPreview,
+  onSend,
+}: {
+  showSaveDraft: boolean;
+  sending: boolean;
+  onSaveDraft: () => void;
+  onPreview: () => void;
+  onSend: () => void;
+}) {
+  return (
+    <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
+      {showSaveDraft && (
+        <GhostButton onClick={onSaveDraft} disabled={sending}>
+          <Save className="h-4 w-4" /> Simpan Draf
+        </GhostButton>
+      )}
+      <GhostButton onClick={onPreview}>
+        <Eye className="h-4 w-4" /> Pratinjau
+      </GhostButton>
+      <PrimaryButton
+        onClick={onSend}
+        disabled={sending}
+        aria-busy={sending || undefined}
+        className="disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        <Send className="h-4 w-4" /> {sending ? "Mengirim..." : "Kirim Email"}
+      </PrimaryButton>
     </div>
   );
 }

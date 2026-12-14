@@ -1,3 +1,4 @@
+import { EMAIL_MAX_LENGTH, isValidEmail } from "@/lib/email-address";
 import { formatDateId } from "@/lib/date";
 
 export type EmailTab = "single" | "bulk";
@@ -46,6 +47,8 @@ export type RecipientImportState = {
   fileName: string;
   rowsRead: number;
   validRecipients: RecipientImportRow[];
+  /** Excel row number of each entry in `validRecipients` (same index). */
+  validRows?: number[];
   duplicateCount: number;
   invalidRows: RecipientInvalidRow[];
   variableKeys: string[];
@@ -63,7 +66,13 @@ export const EMPTY_IMPORT: RecipientImportState = {
   variableKeys: [],
 };
 
+export { isValidEmail };
+
 export const RECIPIENT_LIMIT = 1000;
+
+/** Mirrors the backend `EmailRecipientDto` limits so one bad row cannot fail the whole batch. */
+export const RECIPIENT_NAME_MAX_LENGTH = 190;
+export const RECIPIENT_EMAIL_MAX_LENGTH = EMAIL_MAX_LENGTH;
 
 /** Required and example columns for the downloadable recipient template. */
 export const RECIPIENT_TEMPLATE_HEADERS = ["nama", "email", "perusahaan"] as const;
@@ -230,6 +239,31 @@ export function buildSingleTitle(email: string, now: Date = new Date()): string 
 }
 
 /**
+ * Why a spreadsheet row cannot be used, or null when it can. The checks mirror the API's
+ * `EmailRecipientDto`, so a row the API would refuse is excluded here with its row number
+ * instead of failing the whole draft (QA BULK-3).
+ */
+function recipientRowRejection(
+  email: string,
+  name: string,
+): Omit<RecipientInvalidRow, "row"> | null {
+  if (!email) {
+    return { reason: "Email kosong." };
+  }
+  if (!isValidEmail(email)) {
+    return { email, reason: "Format email tidak valid." };
+  }
+  if (name.length > RECIPIENT_NAME_MAX_LENGTH) {
+    return {
+      email,
+      reason: `Nama terlalu panjang (maks. ${RECIPIENT_NAME_MAX_LENGTH} karakter).`,
+    };
+  }
+
+  return null;
+}
+
+/**
  * Build a recipient import summary from rows read out of an XLSX file. The first
  * row is treated as the header; columns `nama` and `email` are required. Every
  * column header becomes a normalized variable key (e.g. "Nama Perusahaan" ->
@@ -267,6 +301,7 @@ export function buildRecipientImport(rows: unknown[][], fileName: string): Recip
   let rowsRead = 0;
   const invalidRows: RecipientInvalidRow[] = [];
   const validRecipients: RecipientImportRow[] = [];
+  const validRows: number[] = [];
 
   cleanRows.slice(1).forEach((row, index) => {
     const rowNumber = index + 2;
@@ -278,12 +313,9 @@ export function buildRecipientImport(rows: unknown[][], fileName: string): Recip
     const rawEmail = (row[emailIndex] ?? "").trim().toLowerCase();
     const rawName = (row[nameIndex] ?? "").trim();
 
-    if (!rawEmail) {
-      invalidRows.push({ row: rowNumber, reason: "Email kosong." });
-      return;
-    }
-    if (!isValidEmail(rawEmail)) {
-      invalidRows.push({ row: rowNumber, email: rawEmail, reason: "Format email tidak valid." });
+    const rejection = recipientRowRejection(rawEmail, rawName);
+    if (rejection) {
+      invalidRows.push({ row: rowNumber, ...rejection });
       return;
     }
     if (seen.has(rawEmail)) {
@@ -302,9 +334,53 @@ export function buildRecipientImport(rows: unknown[][], fileName: string): Recip
 
     seen.add(rawEmail);
     validRecipients.push({ email: rawEmail, name: rawName || undefined, variables });
+    validRows.push(rowNumber);
   });
 
-  return { fileName, rowsRead, validRecipients, duplicateCount, invalidRows, variableKeys };
+  return {
+    fileName,
+    rowsRead,
+    validRecipients,
+    validRows,
+    duplicateCount,
+    invalidRows,
+    variableKeys,
+  };
+}
+
+/**
+ * The API reports `recipients.<index>.<field>`, where the index counts only the valid
+ * recipients we sent. Returns the message with the spreadsheet row the admin can find,
+ * or undefined when no detail points at a recipient (QA BULK-3).
+ */
+export function describeRecipientError(
+  details: readonly { field?: string; message: string }[] | undefined,
+  validRows: number[] | undefined,
+): string | undefined {
+  for (const detail of details ?? []) {
+    const row = recipientErrorRow(detail.field, validRows);
+    if (row !== undefined) {
+      return `Baris ${row} di file Excel: ${detail.message}`;
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Maps a backend validation field such as `recipients.537.email` back to the Excel row
+ * the admin can find (the index counts only valid recipients, not spreadsheet rows).
+ */
+export function recipientErrorRow(
+  field: string | undefined,
+  validRows: number[] | undefined,
+): number | undefined {
+  const match = field ? /^recipients\.(\d+)\b/.exec(field) : null;
+  if (!match || !validRows) {
+    return undefined;
+  }
+
+  return validRows[Number(match[1])];
 }
 
 /** Distinct `{{key}}` variable names referenced in the given text(s), lowercased. */
@@ -388,10 +464,6 @@ function uniqueKeys(headers: string[]): string[] {
 
 function firstHeaderIndex(headers: string[], names: string[]) {
   return names.map((name) => headers.indexOf(name)).find((index) => index >= 0) ?? -1;
-}
-
-function isValidEmail(value: string) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
 
 function escapeHtml(value: string) {

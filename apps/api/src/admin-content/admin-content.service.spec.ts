@@ -1441,9 +1441,9 @@ describe("AdminContentService", () => {
       prisma.partner.findUnique.mockResolvedValue({ logoMediaId: null });
       const service = build(prisma);
 
-      await expect(service.updateStatus("partners", 13, "published", { id: 9 })).rejects.toBeInstanceOf(
-        UnprocessableEntityException,
-      );
+      await expect(
+        service.updateStatus("partners", 13, "published", { id: 9 }),
+      ).rejects.toBeInstanceOf(UnprocessableEntityException);
       expect(prisma.partner.update).not.toHaveBeenCalled();
     });
 
@@ -1524,5 +1524,91 @@ describe("AdminContentService", () => {
       instagram: "indobraga",
     });
   });
+});
 
+describe("AdminContentService published_at on edit (QA A2)", () => {
+  const originalDate = new Date("2026-04-01T03:00:00.000Z");
+  const build = (prisma: ReturnType<typeof prismaMock>) =>
+    new AdminContentService(
+      prisma as never,
+      auditMock() as unknown as AuditService,
+      mediaCleanupMock() as unknown as MediaService,
+      revalidationMock() as unknown as RevalidationService,
+    );
+
+  it("keeps the original date when an already-published news article is edited", async () => {
+    const prisma = prismaMock();
+    const current = news({ publishedAt: originalDate, status: ContentStatus.PUBLISHED });
+    prisma.newsArticle.findUnique.mockResolvedValue(current);
+    prisma.newsArticle.update.mockResolvedValue(current);
+
+    await build(prisma).updateNews(
+      51,
+      { title: "Judul diperbaiki", status: "published" },
+      { id: 9 },
+    );
+
+    const updateArg = firstMockArg<{ data: Record<string, unknown> }>(prisma.newsArticle.update);
+    expect(updateArg.data.publishedAt).toBeUndefined();
+  });
+
+  it("stamps the date when a draft news article is published", async () => {
+    const prisma = prismaMock();
+    const current = news({ publishedAt: null, status: ContentStatus.DRAFT });
+    prisma.newsArticle.findUnique.mockResolvedValue(current);
+    prisma.newsArticle.update.mockResolvedValue(current);
+
+    await build(prisma).updateNews(51, { status: "published" }, { id: 9 });
+
+    const updateArg = firstMockArg<{ data: Record<string, unknown> }>(prisma.newsArticle.update);
+    expect(updateArg.data.publishedAt).toBeInstanceOf(Date);
+  });
+
+  it("honours an explicit published_at on edit", async () => {
+    const prisma = prismaMock();
+    const current = news({ publishedAt: originalDate, status: ContentStatus.PUBLISHED });
+    prisma.newsArticle.findUnique.mockResolvedValue(current);
+    prisma.newsArticle.update.mockResolvedValue(current);
+
+    await build(prisma).updateNews(
+      51,
+      { status: "published", published_at: "2026-03-01T00:00:00.000Z" },
+      { id: 9 },
+    );
+
+    const updateArg = firstMockArg<{ data: Record<string, unknown> }>(prisma.newsArticle.update);
+    expect(updateArg.data.publishedAt).toEqual(new Date("2026-03-01T00:00:00.000Z"));
+  });
+
+  it("keeps the original date when an already-published portfolio is edited", async () => {
+    const prisma = prismaMock();
+    const current = portfolio({ publishedAt: originalDate, status: ContentStatus.PUBLISHED });
+    prisma.portfolio.findUnique.mockResolvedValue(current);
+    prisma.portfolio.update.mockResolvedValue(current);
+
+    await build(prisma).updatePortfolio(
+      21,
+      { title: "Judul baru", status: "published" },
+      { id: 9 },
+    );
+
+    const updateArg = firstMockArg<{ data: Record<string, unknown> }>(prisma.portfolio.update);
+    expect(updateArg.data.publishedAt).toBeUndefined();
+  });
+
+  it("keeps the original date when an already-published gallery item is edited", async () => {
+    const prisma = prismaMock();
+    const current = galleryItem({ publishedAt: originalDate, status: ContentStatus.PUBLISHED });
+    prisma.galleryItem.findUnique.mockResolvedValue(current);
+    prisma.galleryItem.update.mockResolvedValue(current);
+
+    await build(prisma).updateGalleryItem(
+      41,
+      { caption: "Caption baru", status: "published" },
+      { id: 9 },
+    );
+
+    const updateArg = firstMockArg<{ data: Record<string, unknown> }>(prisma.galleryItem.update);
+    expect(updateArg.data.publishedAt).toBeUndefined();
+  });
 });

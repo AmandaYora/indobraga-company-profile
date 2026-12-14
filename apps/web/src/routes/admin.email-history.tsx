@@ -19,6 +19,13 @@ import type { EmailCampaign } from "@/lib/api-models";
 import { adminEmailCampaignApi, authApi } from "@/lib/api-services";
 import { formatDateId } from "@/lib/date";
 
+/** The API only accepts a resend once delivery has finished (QA BULK-7). */
+const RESENDABLE_STATUSES = new Set<EmailCampaign["status"]>(["completed", "failed"]);
+
+function canResendFailed(campaign: EmailCampaign) {
+  return campaign.failed_count > 0 && RESENDABLE_STATUSES.has(campaign.status);
+}
+
 export const Route = createFileRoute("/admin/email-history")({ component: EmailHistoryPage });
 
 function EmailHistoryPage() {
@@ -254,7 +261,7 @@ function EmailHistoryPage() {
         onSubmit={() => setSelected(null)}
         size="xl"
       >
-        {selected && canSend && selected.failed_count > 0 && (
+        {selected && canSend && canResendFailed(selected) && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/10 p-3">
             <p className="text-sm">
               <span className="font-semibold text-destructive">{selected.failed_count}</span> email

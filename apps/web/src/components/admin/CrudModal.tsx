@@ -93,7 +93,9 @@ export function ConfirmDialog({
   title = "Hapus item ini?",
   description = "Tindakan ini tidak dapat dibatalkan.",
   confirmLabel = "Hapus",
+  pendingLabel,
   destructive = true,
+  pending,
   onConfirm,
 }: {
   open: boolean;
@@ -101,27 +103,44 @@ export function ConfirmDialog({
   title?: string;
   description?: string;
   confirmLabel?: string;
+  /** Label shown on the confirm button while `pending` is true. */
+  pendingLabel?: string;
   destructive?: boolean;
-  onConfirm: () => void;
+  /**
+   * Pass this when `onConfirm` is async: the dialog then stays open and both buttons are
+   * disabled until the caller closes it, so the action cannot be triggered twice.
+   */
+  pending?: boolean;
+  onConfirm: () => void | Promise<void>;
 }) {
+  const managed = pending !== undefined;
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Batal</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>Batal</AlertDialogCancel>
           <AlertDialogAction
-            onClick={onConfirm}
+            disabled={pending}
+            aria-busy={pending || undefined}
+            onClick={(event) => {
+              if (managed) {
+                event.preventDefault();
+              }
+              if (!pending) {
+                void onConfirm();
+              }
+            }}
             className={
               destructive
                 ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
                 : ""
             }
           >
-            {confirmLabel}
+            {pending && pendingLabel ? pendingLabel : confirmLabel}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

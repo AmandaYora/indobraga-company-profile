@@ -94,6 +94,7 @@ const firstMockArg = <T>(mock: jest.Mock): T => {
 type TransactionMock = {
   emailCampaign: {
     update: jest.Mock;
+    updateMany: jest.Mock;
   };
   emailCampaignRecipient: {
     deleteMany: jest.Mock;
@@ -110,6 +111,7 @@ const prismaMock = () => ({
       return callback({
         emailCampaign: {
           update: prismaMockState.emailCampaignUpdate,
+          updateMany: prismaMockState.emailCampaignUpdateMany,
         },
         emailCampaignRecipient: {
           deleteMany: prismaMockState.emailCampaignRecipientDeleteMany,
@@ -136,6 +138,7 @@ const prismaMock = () => ({
     count: jest.fn(),
     findMany: jest.fn(),
     update: jest.fn(),
+    updateMany: jest.fn(),
   },
   emailSendLog: {
     count: jest.fn(),
@@ -150,6 +153,7 @@ const prismaMock = () => ({
 const prismaMockState = {
   emailCampaignRecipientDeleteMany: jest.fn(),
   emailCampaignUpdate: jest.fn(),
+  emailCampaignUpdateMany: jest.fn(),
 };
 
 const configMock = () => ({
@@ -543,7 +547,8 @@ describe("EmailCampaignsService", () => {
     prisma.emailCampaign.findUnique.mockResolvedValue(
       campaign(senderAccount, { totalRecipients: 2 }),
     );
-    prisma.emailCampaign.update.mockResolvedValue(
+    prismaMockState.emailCampaignUpdateMany.mockReset().mockResolvedValue({ count: 1 });
+    prismaMockState.emailCampaignUpdate.mockReset().mockResolvedValue(
       campaign(senderAccount, {
         queuedCount: 2,
         status: EmailCampaignStatus.PENDING,
@@ -564,8 +569,12 @@ describe("EmailCampaignsService", () => {
       queued_count: 2,
       status: "pending",
     });
+    expect(prismaMockState.emailCampaignUpdateMany).toHaveBeenCalledWith({
+      where: { id: 11, status: EmailCampaignStatus.DRAFT },
+      data: { status: EmailCampaignStatus.PENDING },
+    });
     const sendUpdateArg = firstMockArg<{ data: Record<string, unknown> }>(
-      prisma.emailCampaign.update,
+      prismaMockState.emailCampaignUpdate,
     );
     expect(sendUpdateArg.data).toMatchObject({
       failedCount: 0,
@@ -594,6 +603,105 @@ describe("EmailCampaignsService", () => {
         metadata: { total_recipients: 2 },
       }),
     );
+  });
+
+  it("rejects a second send when another request already claimed the draft (QA BULK-4)", async () => {
+    const senderAccount = account();
+    const prisma = prismaMock();
+    prisma.emailCampaign.findUnique.mockResolvedValue(
+      campaign(senderAccount, { totalRecipients: 2 }),
+    );
+    prismaMockState.emailCampaignUpdateMany.mockReset().mockResolvedValue({ count: 0 });
+    prismaMockState.emailCampaignUpdate.mockReset();
+    const audit = { record: jest.fn().mockResolvedValue(undefined) };
+    const service = new EmailCampaignsService(
+      prisma as never,
+      configMock() as never,
+      audit as unknown as AuditService,
+      {} as unknown as EmailSendAdapter,
+      { resolveRecipients: jest.fn() } as unknown as AudienceService,
+    );
+
+    await expect(service.send(11, { id: 9 })).rejects.toBeInstanceOf(UnprocessableEntityException);
+    expect(prismaMockState.emailCampaignUpdate).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  describe("resend failed recipients (QA BULK-7)", () => {
+    const serviceWith = (prisma: ReturnType<typeof prismaMock>) =>
+      new EmailCampaignsService(
+        prisma as never,
+        configMock() as never,
+        { record: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService,
+        {} as unknown as EmailSendAdapter,
+        { resolveRecipients: jest.fn() } as unknown as AudienceService,
+      );
+
+    it.each([EmailCampaignStatus.PENDING, EmailCampaignStatus.SENDING, EmailCampaignStatus.DRAFT])(
+      "refuses while the campaign is %s and leaves recipients untouched",
+      async (status) => {
+        const prisma = prismaMock();
+        prisma.emailCampaign.findUnique.mockResolvedValue(campaign(account(), { status }));
+
+        await expect(serviceWith(prisma).resendFailed(11, { id: 9 })).rejects.toBeInstanceOf(
+          UnprocessableEntityException,
+        );
+        expect(prisma.emailCampaign.updateMany).not.toHaveBeenCalled();
+        expect(prisma.emailCampaignRecipient.updateMany).not.toHaveBeenCalled();
+      },
+    );
+
+    it("refuses when a parallel resend already claimed the campaign", async () => {
+      const prisma = prismaMock();
+      prisma.emailCampaign.findUnique.mockResolvedValue(
+        campaign(account(), { status: EmailCampaignStatus.COMPLETED }),
+      );
+      prisma.emailCampaignRecipient.count.mockResolvedValue(2);
+      prisma.emailCampaign.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(serviceWith(prisma).resendFailed(11, { id: 9 })).rejects.toBeInstanceOf(
+        UnprocessableEntityException,
+      );
+      expect(prisma.emailCampaignRecipient.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("re-queues only failed recipients of a finished campaign and keeps its start time", async () => {
+      const senderAccount = account();
+      const prisma = prismaMock();
+      prisma.emailCampaign.findUnique.mockResolvedValue(
+        campaign(senderAccount, { status: EmailCampaignStatus.COMPLETED }),
+      );
+      prisma.emailCampaignRecipient.count.mockResolvedValue(2);
+      prisma.emailCampaign.updateMany.mockResolvedValue({ count: 1 });
+      prisma.emailCampaignRecipient.updateMany.mockResolvedValue({ count: 2 });
+      prisma.emailCampaign.update.mockResolvedValue(
+        campaign(senderAccount, { status: EmailCampaignStatus.PENDING, queuedCount: 2 }),
+      );
+
+      await expect(serviceWith(prisma).resendFailed(11, { id: 9 })).resolves.toMatchObject({
+        status: "pending",
+      });
+      expect(prisma.emailCampaign.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 11,
+          status: { in: [EmailCampaignStatus.COMPLETED, EmailCampaignStatus.FAILED] },
+        },
+        data: { status: EmailCampaignStatus.PENDING },
+      });
+      expect(prisma.emailCampaignRecipient.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { campaignId: 11, status: EmailRecipientStatus.FAILED },
+        }),
+      );
+      const updateArg = firstMockArg<{ data: Record<string, unknown> }>(
+        prisma.emailCampaign.update,
+      );
+      expect(updateArg.data).not.toHaveProperty("startedAt");
+      expect(updateArg.data).toMatchObject({
+        status: EmailCampaignStatus.PENDING,
+        finishedAt: null,
+      });
+    });
   });
 
   it("lists campaign recipients with status filter and API field mapping", async () => {
