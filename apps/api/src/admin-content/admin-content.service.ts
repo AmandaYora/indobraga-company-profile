@@ -757,8 +757,7 @@ export class AdminContentService {
       featured: dto.is_featured,
       sortOrder: dto.sort_order,
       status: dto.status ? API_TO_PRISMA_CONTENT_STATUS[dto.status] : undefined,
-      publishedAt:
-        dto.status === "published" ? this.publishedAt(dto.status, dto.published_at) : undefined,
+      publishedAt: this.publishedAtForUpdate(dto, current),
       seoTitle: dto.seo_title,
       seoDescription: dto.seo_description,
     } satisfies Prisma.PortfolioUncheckedUpdateInput;
@@ -1126,6 +1125,13 @@ export class AdminContentService {
     if (dto.poster_media_id) {
       await this.assertCompletedMedia(dto.poster_media_id);
     }
+    const currentPublication =
+      dto.status === "published" && !dto.published_at
+        ? await this.prisma.galleryItem.findUnique({
+            where: { id },
+            select: { status: true, publishedAt: true },
+          })
+        : null;
     const item = await this.write(async () =>
       this.prisma.galleryItem.update({
         where: { id },
@@ -1136,8 +1142,7 @@ export class AdminContentService {
           posterMediaId: dto.poster_media_id,
           sortOrder: dto.sort_order,
           status: dto.status ? API_TO_PRISMA_CONTENT_STATUS[dto.status] : undefined,
-          publishedAt:
-            dto.status === "published" ? this.publishedAt(dto.status, dto.published_at) : undefined,
+          publishedAt: this.publishedAtForUpdate(dto, currentPublication),
         },
         include: GALLERY_ITEM_ADMIN_INCLUDE,
       }),
@@ -1254,8 +1259,7 @@ export class AdminContentService {
           thumbnailMediaId: dto.thumbnail_media_file_id,
           ogMediaId: dto.og_image_media_file_id,
           status: dto.status ? API_TO_PRISMA_CONTENT_STATUS[dto.status] : undefined,
-          publishedAt:
-            dto.status === "published" ? this.publishedAt(dto.status, dto.published_at) : undefined,
+          publishedAt: this.publishedAtForUpdate(dto, current),
           seoTitle: dto.seo_title,
           seoDescription: dto.seo_description,
         },
@@ -1624,10 +1628,9 @@ export class AdminContentService {
         if (!item) {
           throw this.notFound(resource);
         }
-        return [
-          item.imageMediaId,
-          ...(item.images ?? []).map((image) => image.mediaFileId),
-        ].filter(this.isNumber);
+        return [item.imageMediaId, ...(item.images ?? []).map((image) => image.mediaFileId)].filter(
+          this.isNumber,
+        );
       }
       case "machines": {
         const item = await this.prisma.machine.findUnique({
@@ -1954,6 +1957,27 @@ export class AdminContentService {
     }
 
     return status === "published" ? new Date() : undefined;
+  }
+
+  /**
+   * published_at for an update. Editing an item that is already published must keep its
+   * original date (the admin form always re-sends status="published"); only a transition
+   * into PUBLISHED, or an explicit published_at, sets it.
+   */
+  private publishedAtForUpdate(
+    dto: Pick<AdminContentDto, "status" | "published_at">,
+    current: { status: ContentStatus; publishedAt: Date | null } | null | undefined,
+  ): Date | undefined {
+    if (dto.status !== "published") {
+      return undefined;
+    }
+    if (dto.published_at) {
+      return this.publishedAt(dto.status, dto.published_at);
+    }
+    if (current?.status === ContentStatus.PUBLISHED && current.publishedAt) {
+      return undefined;
+    }
+    return new Date();
   }
 
   private mediaKind(value: "image" | "video"): MediaKind {

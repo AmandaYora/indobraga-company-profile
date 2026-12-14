@@ -15,11 +15,11 @@ import {
   hasFieldErrors,
   type FieldErrors,
 } from "@/lib/form-errors";
-import { isValidPhoneInput } from "@/lib/lead-contact";
 import {
   emptySettingsForm,
   settingsFieldNames,
   toSettingsUpdatePayload,
+  validateSettingsForm,
   type SettingsForm,
 } from "./-admin.settings.helpers";
 
@@ -77,34 +77,8 @@ function SettingsAdminPage() {
     setForm((current) => ({ ...current, [name]: value }));
   };
 
-  const validate = (): FieldErrors => {
-    const next: FieldErrors = {};
-    if (!form.brand.trim()) {
-      next.brand = "Nama merek wajib diisi.";
-    }
-    if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
-      next.email = "Format email belum valid.";
-    }
-    if (!form.whatsapp.trim()) {
-      next.whatsapp = "Nomor WhatsApp wajib diisi.";
-    } else if (!isValidPhoneInput(form.whatsapp)) {
-      next.whatsapp =
-        "Nomor WhatsApp belum valid. Gunakan format seperti 0852xxxxxxxx atau 62852xxxxxxxx.";
-    }
-    const instagram = form.instagram.trim().replace(/^@+/, "");
-    if (
-      instagram &&
-      !/^[A-Za-z0-9._]{1,30}$/.test(instagram) &&
-      !/instagram\.com\//i.test(instagram)
-    ) {
-      next.instagram =
-        "Username Instagram hanya boleh berisi huruf, angka, titik, dan garis bawah.";
-    }
-    return next;
-  };
-
   const save = async () => {
-    const clientErrors = validate();
+    const clientErrors = validateSettingsForm(form);
     if (hasFieldErrors(clientErrors)) {
       setErrors(clientErrors);
       toast.error("Pengaturan belum bisa disimpan", {
@@ -207,7 +181,7 @@ function SettingsAdminPage() {
               </div>
             </Field>
             <div className="grid gap-4 md:grid-cols-2">
-              <Field label="Email Resmi" error={errors.email}>
+              <Field label="Email Resmi" required error={errors.email}>
                 <TextInput
                   type="email"
                   value={form.email}
@@ -228,7 +202,7 @@ function SettingsAdminPage() {
                   onChange={(e) => update("whatsapp", e.target.value)}
                 />
               </Field>
-              <Field label="Instagram" error={errors.instagram}>
+              <Field label="Instagram" required error={errors.instagram}>
                 <TextInput
                   value={form.instagram}
                   onChange={(e) => update("instagram", e.target.value)}

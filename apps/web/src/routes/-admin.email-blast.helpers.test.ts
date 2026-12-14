@@ -3,8 +3,12 @@ import {
   EMPTY_IMPORT,
   RECIPIENT_LIMIT,
   RECIPIENT_TEMPLATE_HEADERS,
+  RECIPIENT_NAME_MAX_LENGTH,
   buildRecipientImport,
   buildSingleTitle,
+  isValidEmail,
+  describeRecipientError,
+  recipientErrorRow,
   collectBlastErrors,
   findMissingTemplateVariables,
   htmlToText,
@@ -44,7 +48,11 @@ const importState = (overrides: Partial<RecipientImportState> = {}): RecipientIm
   fileName: "recipients.xlsx",
   rowsRead: 1,
   validRecipients: [
-    { email: "budi@example.com", name: "Budi", variables: { nama: "Budi", email: "budi@example.com" } },
+    {
+      email: "budi@example.com",
+      name: "Budi",
+      variables: { nama: "Budi", email: "budi@example.com" },
+    },
   ],
   variableKeys: ["nama", "email"],
   ...overrides,
@@ -83,8 +91,91 @@ describe("admin email blast helpers", () => {
     ]);
   });
 
+  it("rejects typo emails the backend would refuse, so one row cannot fail the batch (QA BULK-3)", () => {
+    const typos = [
+      "budi@gmail.c",
+      "budi@gmail..com",
+      "budi..santoso@gmail.com",
+      ".budi@gmail.com",
+      "budi@gmail.com.",
+      "budi@-gmail.com",
+      "budi@gmail_corp.com",
+      "budi@[127.0.0.1]",
+      "budi@gmail,com.id",
+      "budi@localhost.123",
+      "budi;@gmail.com",
+      "budi\u200b@gmail.com",
+    ];
+    expect(typos.filter((email) => isValidEmail(email))).toEqual([]);
+    expect(
+      ["budi@gmail.com", "a.b+c@sub.example.co.id", "o'neil@ex.com", "x_y-z@my-host.org"].filter(
+        (email) => !isValidEmail(email),
+      ),
+    ).toEqual([]);
+    expect(isValidEmail(`${"a".repeat(180)}@contoh.co.id`)).toBe(false);
+  });
+
+  it("excludes over-long names and keeps the Excel row of every valid recipient", () => {
+    const result = buildRecipientImport(
+      [
+        ["nama", "email"],
+        ["Budi", "budi@contoh.com"],
+        ["Typo", "typo@gmail.c"],
+        ["", ""],
+        ["N".repeat(RECIPIENT_NAME_MAX_LENGTH + 1), "panjang@contoh.com"],
+        ["Siti", "siti@contoh.com"],
+      ],
+      "recipients.xlsx",
+    );
+
+    expect(result.validRecipients.map((recipient) => recipient.email)).toEqual([
+      "budi@contoh.com",
+      "siti@contoh.com",
+    ]);
+    expect(result.validRows).toEqual([2, 6]);
+    expect(result.invalidRows).toEqual([
+      { email: "typo@gmail.c", reason: "Format email tidak valid.", row: 3 },
+      {
+        email: "panjang@contoh.com",
+        reason: `Nama terlalu panjang (maks. ${RECIPIENT_NAME_MAX_LENGTH} karakter).`,
+        row: 5,
+      },
+    ]);
+  });
+
+  it("describes a backend recipient error with its Excel row", () => {
+    expect(
+      describeRecipientError(
+        [
+          { field: "subject", message: "Subjek wajib diisi" },
+          { field: "recipients.1.email", message: "Email harus valid" },
+        ],
+        [2, 7],
+      ),
+    ).toBe("Baris 7 di file Excel: Email harus valid");
+    expect(describeRecipientError([{ field: "subject", message: "x" }], [2])).toBeUndefined();
+    expect(describeRecipientError(undefined, [2])).toBeUndefined();
+  });
+
+  it("maps backend recipient errors back to the Excel row", () => {
+    expect(recipientErrorRow("recipients.1.email", [2, 7])).toBe(7);
+    expect(recipientErrorRow("recipients.0.name", [2, 7])).toBe(2);
+    expect(recipientErrorRow("recipients.5.email", [2, 7])).toBeUndefined();
+    expect(recipientErrorRow("subject", [2, 7])).toBeUndefined();
+    expect(recipientErrorRow(undefined, [2, 7])).toBeUndefined();
+    expect(recipientErrorRow("recipients.0.email", undefined)).toBeUndefined();
+  });
+
   it("requires both nama and email columns and reports empty files", () => {
-    expect(buildRecipientImport([["nama", "telepon"], ["Budi", "0812"]], "bad.xlsx")).toMatchObject({
+    expect(
+      buildRecipientImport(
+        [
+          ["nama", "telepon"],
+          ["Budi", "0812"],
+        ],
+        "bad.xlsx",
+      ),
+    ).toMatchObject({
       error: "Kolom email wajib ada. Unduh template jika format belum sesuai.",
       validRecipients: [],
     });
@@ -97,9 +188,9 @@ describe("admin email blast helpers", () => {
   });
 
   it("renders template variables, leaving unknown/missing keys empty", () => {
-    expect(renderTemplate("Halo {{nama}} dari {{perusahaan}}", { nama: "Budi", perusahaan: "PT X" })).toBe(
-      "Halo Budi dari PT X",
-    );
+    expect(
+      renderTemplate("Halo {{nama}} dari {{perusahaan}}", { nama: "Budi", perusahaan: "PT X" }),
+    ).toBe("Halo Budi dari PT X");
     expect(renderTemplate("Hai {{nama}}, {{tidakada}}", { nama: "Budi" })).toBe("Hai Budi, ");
     expect(renderTemplate("{{NAMA}}", { nama: "Budi" })).toBe("Budi");
   });
@@ -144,9 +235,9 @@ describe("admin email blast helpers", () => {
     expect(validateBulk(validBulk, EMPTY_IMPORT)).toEqual({
       title: "Unggah daftar penerima terlebih dahulu",
     });
-    expect(
-      validateBulk(validBulk, importState({ validRecipients: [] })),
-    ).toMatchObject({ title: "Daftar penerima tidak memiliki email valid" });
+    expect(validateBulk(validBulk, importState({ validRecipients: [] }))).toMatchObject({
+      title: "Daftar penerima tidak memiliki email valid",
+    });
     expect(
       validateBulk(
         validBulk,
@@ -161,7 +252,9 @@ describe("admin email blast helpers", () => {
   });
 
   it("validates body per content mode", () => {
-    expect(validateBody({ subject: "S", content_mode: "text", body_text: "Halo", body_html: "" })).toBeNull();
+    expect(
+      validateBody({ subject: "S", content_mode: "text", body_text: "Halo", body_html: "" }),
+    ).toBeNull();
     expect(
       validateBody({ subject: "S", content_mode: "text", body_text: "", body_html: "<p>x</p>" }),
     ).toEqual({ title: "Isi email wajib diisi" });
@@ -174,9 +267,9 @@ describe("admin email blast helpers", () => {
   });
 
   it("resolves body payload from the chosen mode", () => {
-    expect(resolveBodyPayload({ content_mode: "text", body_text: "Halo\nDunia", body_html: "" })).toEqual(
-      { body_text: "Halo\nDunia", body_html: "<p>Halo</p><p>Dunia</p>" },
-    );
+    expect(
+      resolveBodyPayload({ content_mode: "text", body_text: "Halo\nDunia", body_html: "" }),
+    ).toEqual({ body_text: "Halo\nDunia", body_html: "<p>Halo</p><p>Dunia</p>" });
     const html = resolveBodyPayload({
       content_mode: "html",
       body_text: "",
@@ -266,5 +359,4 @@ describe("admin email blast helpers", () => {
     expect(errors.body).toBe("Isi email wajib diisi.");
     expect(errors.to_email).toBe("Format email tujuan tidak valid.");
   });
-
 });

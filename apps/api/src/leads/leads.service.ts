@@ -8,6 +8,7 @@ import { buildWhatsappUrl } from "@/core/phone";
 import { PrismaService } from "@/database/prisma.service";
 import { CreateInquiryDto } from "@/leads/dto/create-inquiry.dto";
 import { CreateWhatsAppLeadDto } from "@/leads/dto/create-whatsapp-lead.dto";
+import { leadSourceFromReferer } from "@/leads/lead-source";
 import { ListLeadsQueryDto } from "@/leads/dto/list-leads-query.dto";
 import { UpdateLeadDto } from "@/leads/dto/update-lead.dto";
 import {
@@ -50,7 +51,7 @@ export class LeadsService {
         company: dto.company,
         message: dto.message,
         notificationStatus: "pending",
-        source: request.get("referer") ?? "website",
+        source: leadSourceFromReferer(request.get("referer")),
         meta: this.requestMeta(request),
       },
     });
@@ -79,7 +80,7 @@ export class LeadsService {
         phone: dto.phone,
         message: generatedMessage,
         whatsappUrl,
-        source: request.get("referer") ?? "website",
+        source: leadSourceFromReferer(request.get("referer")),
         meta: this.requestMeta(request),
       },
     });

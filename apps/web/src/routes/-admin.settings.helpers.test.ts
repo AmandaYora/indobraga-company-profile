@@ -3,6 +3,7 @@ import {
   emptySettingsForm,
   settingsFieldNames,
   toSettingsUpdatePayload,
+  validateSettingsForm,
   type SettingsForm,
 } from "./-admin.settings.helpers";
 
@@ -51,5 +52,49 @@ describe("admin settings helpers", () => {
     expect(toSettingsUpdatePayload(form)).not.toHaveProperty("logo_media_file_id");
     expect(toSettingsUpdatePayload(form)).not.toHaveProperty("contact_hero_media_file_id");
     expect(toSettingsUpdatePayload(form)).not.toHaveProperty("og_media_file_id");
+  });
+
+  describe("validateSettingsForm", () => {
+    const valid: SettingsForm = {
+      ...emptySettingsForm(),
+      brand: "Indobraga",
+      email: "indobraga@gmail.com",
+      whatsapp: "0852-2300-0039",
+      instagram: "@indobraga",
+    };
+
+    it("accepts a complete form, including an Instagram profile URL", () => {
+      expect(validateSettingsForm(valid)).toEqual({});
+      expect(
+        validateSettingsForm({ ...valid, instagram: "https://www.instagram.com/indobraga/" }),
+      ).toEqual({});
+    });
+
+    it("requires brand, email, WhatsApp and Instagram (QA D5)", () => {
+      expect(
+        validateSettingsForm({ ...valid, brand: " ", email: "", whatsapp: "", instagram: "@" }),
+      ).toEqual({
+        brand: "Nama merek wajib diisi.",
+        email: "Email resmi wajib diisi.",
+        whatsapp: "Nomor WhatsApp wajib diisi.",
+        instagram: "Instagram wajib diisi.",
+      });
+    });
+
+    it("rejects formats the API would refuse", () => {
+      expect(
+        validateSettingsForm({
+          ...valid,
+          email: "indobraga@gmail.c",
+          whatsapp: "bukan-nomor",
+          instagram: "indo braga!",
+        }),
+      ).toEqual({
+        email: "Format email belum valid.",
+        whatsapp:
+          "Nomor WhatsApp belum valid. Gunakan format seperti 0852xxxxxxxx atau 62852xxxxxxxx.",
+        instagram: "Username Instagram hanya boleh berisi huruf, angka, titik, dan garis bawah.",
+      });
+    });
   });
 });

@@ -155,6 +155,28 @@ describe("Lead API", () => {
     expect(typeof stored.meta.ip_hash).toBe("string");
   });
 
+  it("accepts inquiries from long ad-tracking URLs and stores a capped source (QA A1)", async () => {
+    const adUrl =
+      "https://indobraga.com/kontak?utm_source=instagram&utm_medium=paid_social" +
+      "&utm_campaign=promo_desember_2026_kaos_polo&fbclid=IwAR0abcdefghijklmnopqrstuvwxyz0123456789";
+    const inquiry = await request(httpServer)
+      .post("/api/v1/public/inquiries")
+      .set("referer", adUrl)
+      .send({
+        name: `${PREFIX} Ad Inquiry`,
+        email: `${PREFIX}-ad@example.test`,
+        phone: "+62 812 3456 7890",
+        message: "Saya datang dari iklan dan ingin konsultasi produksi kaos polo.",
+      })
+      .expect(201);
+    const storedInquiry = await prisma.inquiry.findUniqueOrThrow({
+      where: { id: numericId(data(inquiry.body).id) },
+    });
+    expect(storedInquiry.source).toBe("https://indobraga.com/kontak");
+    // WhatsApp leads share the same helper (unit-tested in lead-source.spec.ts); not posted
+    // here so the WhatsApp rate-limit test below keeps its full quota.
+  });
+
   it("returns validation errors for invalid public inquiry payloads", async () => {
     const response = await request(httpServer)
       .post("/api/v1/public/inquiries")

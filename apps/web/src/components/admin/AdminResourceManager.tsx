@@ -162,7 +162,9 @@ export function AdminResourceManager<TItem extends AdminContentItem = AdminConte
       return;
     }
 
-    const body = normalizePayload(formValues, fields);
+    const body = normalizePayload(formValues, fields, {
+      clearEmptyOptionalText: Boolean(editing),
+    });
 
     try {
       if (editing) {

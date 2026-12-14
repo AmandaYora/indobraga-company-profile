@@ -5,6 +5,7 @@ import { getErrorMessage } from "@/hooks/use-api-query";
 import { publicLeadApi } from "@/lib/api-services";
 import { clearFieldError, fieldErrorsFromError, type FieldErrors } from "@/lib/form-errors";
 import { isValidPhoneInput, PHONE_FORMAT_HINT } from "@/lib/lead-contact";
+import { openPendingWindow } from "@/lib/pending-window";
 
 const inputCls =
   "mt-1 w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 aria-[invalid=true]:border-destructive aria-[invalid=true]:ring-destructive/20";
@@ -69,6 +70,9 @@ export function WhatsAppFAB() {
     const message = `Halo Indobraga, saya ${cleanName}. Nomor saya ${cleanPhone}. Saya ingin berdiskusi lebih lanjut mengenai kebutuhan produksi garment.`;
     setErrors({});
     setSent(true);
+    // Reserve the tab while still inside the submit gesture (QA D6); it only gets the
+    // WhatsApp URL once the lead is saved, so every chat has a record (QA IB-05).
+    const chatWindow = openPendingWindow();
 
     try {
       const lead = await publicLeadApi.createWhatsAppLead({
@@ -76,12 +80,12 @@ export function WhatsAppFAB() {
         phone: cleanPhone,
         message,
       });
-      // Only open WhatsApp once the lead is saved, so every chat has a record (QA IB-05).
-      window.open(lead.whatsapp_url, "_blank", "noopener,noreferrer");
+      chatWindow.go(lead.whatsapp_url);
       setOpen(false);
       setName("");
       setPhone("");
     } catch (error) {
+      chatWindow.cancel();
       const serverErrors = fieldErrorsFromError(error);
       if (Object.keys(serverErrors).length > 0) {
         setErrors(serverErrors);

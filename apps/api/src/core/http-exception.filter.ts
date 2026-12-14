@@ -82,6 +82,31 @@ function readHttpExceptionPayload(exception: HttpException): HttpExceptionPayloa
   return {};
 }
 
+/**
+ * body-parser rejects requests (too large, malformed JSON, bad charset) with a plain Error
+ * carrying `status` and `type` like "entity.too.large". Those are client errors and must
+ * not surface as 500 INTERNAL_ERROR.
+ */
+function readBodyParserStatus(exception: unknown): number | undefined {
+  if (!isRecord(exception) || exception instanceof HttpException) {
+    return undefined;
+  }
+  const { status, type } = exception;
+  if (
+    typeof type === "string" &&
+    (type.startsWith("entity.") ||
+      type.startsWith("request.") ||
+      type.startsWith("charset.") ||
+      type.startsWith("encoding.")) &&
+    typeof status === "number" &&
+    status >= 400 &&
+    status < 500
+  ) {
+    return status;
+  }
+  return undefined;
+}
+
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(HttpExceptionFilter.name);
@@ -115,6 +140,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
   }
 
   private toErrorResponse(exception: unknown): { status: number; error: ApiErrorBody } {
+    const bodyParserStatus = readBodyParserStatus(exception);
+    if (bodyParserStatus !== undefined) {
+      const code = getDefaultErrorCode(bodyParserStatus);
+      return {
+        status: bodyParserStatus,
+        error: { code, message: getDefaultErrorMessage(code) },
+      };
+    }
+
     if (!(exception instanceof HttpException)) {
       return {
         status: HttpStatus.INTERNAL_SERVER_ERROR,

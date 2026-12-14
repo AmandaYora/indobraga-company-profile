@@ -38,7 +38,10 @@ import {
 } from "@/email-campaigns/email-campaign-maps";
 import { EmailSendAdapter } from "@/email-campaigns/email-send.adapter";
 import { PRISMA_TO_API_EMAIL_PROVIDER } from "@/email-accounts/email-account-maps";
-import { API_TO_PRISMA_INQUIRY_STATUS, PRISMA_TO_API_INQUIRY_STATUS } from "@/leads/lead-status.dto";
+import {
+  API_TO_PRISMA_INQUIRY_STATUS,
+  PRISMA_TO_API_INQUIRY_STATUS,
+} from "@/leads/lead-status.dto";
 
 type Actor = {
   id?: number;
@@ -70,6 +73,14 @@ type InquiryRecipientAnalysis = {
   invalidEmails: number;
   sampleRecipients: InquiryRecipientCandidate[];
 };
+
+/** A resend re-queues failed recipients, so it is only allowed once delivery has finished. */
+const RESENDABLE_CAMPAIGN_STATUSES: EmailCampaignStatus[] = [
+  EmailCampaignStatus.COMPLETED,
+  EmailCampaignStatus.FAILED,
+];
+const RESEND_WHILE_RUNNING_MESSAGE =
+  "Kirim ulang hanya bisa dilakukan setelah pengiriman email selesai.";
 
 @Injectable()
 export class EmailCampaignsService {
@@ -427,34 +438,48 @@ export class EmailCampaignsService {
       throw this.unprocessable("Tambahkan minimal satu penerima sebelum mengirim email.");
     }
 
-    const updated = await this.prisma.emailCampaign.update({
-      where: { id },
-      data: {
-        status: EmailCampaignStatus.PENDING,
-        queuedCount: campaign.totalRecipients,
-        sentCount: 0,
-        failedCount: 0,
-        startedAt: null,
-        finishedAt: null,
-        lockedAt: null,
-        lastError: null,
-        recipients: {
-          updateMany: {
-            where: {},
-            data: {
-              status: EmailRecipientStatus.QUEUED,
-              attempts: 0,
-              nextAttemptAt: null,
-              lockedAt: null,
-              sentAt: null,
-              failedAt: null,
-              errorCode: null,
-              errorMessage: null,
+    // Claim the draft atomically: a double-click or parallel request must not queue the
+    // same campaign twice (the second request would also reset already-sent recipients
+    // back to QUEUED). The conditional update locks the row until the transaction ends,
+    // so the worker cannot claim it half-reset either.
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.emailCampaign.updateMany({
+        where: { id, status: EmailCampaignStatus.DRAFT },
+        data: { status: EmailCampaignStatus.PENDING },
+      });
+      if (claimed.count === 0) {
+        throw this.unprocessable("Hanya draf email yang bisa dikirim.");
+      }
+
+      return tx.emailCampaign.update({
+        where: { id },
+        data: {
+          status: EmailCampaignStatus.PENDING,
+          queuedCount: campaign.totalRecipients,
+          sentCount: 0,
+          failedCount: 0,
+          startedAt: null,
+          finishedAt: null,
+          lockedAt: null,
+          lastError: null,
+          recipients: {
+            updateMany: {
+              where: {},
+              data: {
+                status: EmailRecipientStatus.QUEUED,
+                attempts: 0,
+                nextAttemptAt: null,
+                lockedAt: null,
+                sentAt: null,
+                failedAt: null,
+                errorCode: null,
+                errorMessage: null,
+              },
             },
           },
         },
-      },
-      include: { senderAccount: true },
+        include: { senderAccount: true },
+      });
     });
     await this.recordMutation(actor, "email_campaign.send", id, {
       total_recipients: campaign.totalRecipients,
@@ -477,11 +502,25 @@ export class EmailCampaignsService {
       );
     }
 
+    if (!RESENDABLE_CAMPAIGN_STATUSES.includes(campaign.status)) {
+      throw this.unprocessable(RESEND_WHILE_RUNNING_MESSAGE);
+    }
+
     const failedCount = await this.prisma.emailCampaignRecipient.count({
       where: { campaignId: id, status: EmailRecipientStatus.FAILED },
     });
     if (failedCount === 0) {
       throw this.unprocessable("Tidak ada penerima gagal yang bisa dikirim ulang.");
+    }
+
+    // Claim the finished campaign atomically (QA BULK-7): a resend while it is still running,
+    // or two resends at once, must not re-queue it twice.
+    const claimed = await this.prisma.emailCampaign.updateMany({
+      where: { id, status: { in: RESENDABLE_CAMPAIGN_STATUSES } },
+      data: { status: EmailCampaignStatus.PENDING },
+    });
+    if (claimed.count === 0) {
+      throw this.unprocessable(RESEND_WHILE_RUNNING_MESSAGE);
     }
 
     // Reset only the failed recipients; already-sent recipients stay SENT.
@@ -518,7 +557,7 @@ export class EmailCampaignsService {
         queuedCount,
         sentCount,
         failedCount: remainingFailed,
-        startedAt: null,
+        // startedAt is kept: it records when the campaign was first sent.
         finishedAt: null,
         lockedAt: null,
         lastError: null,

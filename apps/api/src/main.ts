@@ -7,6 +7,8 @@ import helmet from "helmet";
 import { AppModule } from "@/app.module";
 import type { Env } from "@/config/env";
 
+const JSON_BODY_LIMIT = "2mb";
+
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   // Behind the Nginx reverse proxy: trust the first hop so the throttler and
@@ -17,6 +19,9 @@ async function bootstrap() {
   const port = config.get("API_PORT", { infer: true });
   const host = config.get("API_HOST", { infer: true });
 
+  // Express' default JSON limit is 100 KB, but an email campaign draft may carry up to
+  // EMAIL_CAMPAIGN_RECIPIENT_MAX recipients with per-recipient variables (~150 KB for 1000).
+  app.useBodyParser("json", { limit: JSON_BODY_LIMIT });
   app.use(helmet());
   app.enableCors({
     origin: config

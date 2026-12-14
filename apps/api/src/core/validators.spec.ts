@@ -5,6 +5,7 @@ import { SiteSettingsUpdateDto } from "@/admin-content/dto/site-settings-update.
 import { AdminContentDto } from "@/admin-content/dto/admin-content.dto";
 import { CreateInquiryDto } from "@/leads/dto/create-inquiry.dto";
 import { CreateWhatsAppLeadDto } from "@/leads/dto/create-whatsapp-lead.dto";
+import { GoogleOAuthUrlDto } from "@/email-accounts/dto/google-oauth-url.dto";
 
 async function errorsFor<T extends object>(cls: new () => T, plain: Record<string, unknown>) {
   const instance = plainToInstance(cls, plain);
@@ -58,14 +59,16 @@ describe("DTO validators from the QA report", () => {
       expect(fields).toContain("cta_href");
     });
 
-    it.each(["https://indobraga.com", "mailto:support@indobraga.com", "tel:+6285223000039", "/kontak"])(
-      "accepts %s",
-      async (cta_href) => {
-        const { fields } = await errorsFor(AdminContentDto, { title: "Hero", cta_href });
+    it.each([
+      "https://indobraga.com",
+      "mailto:support@indobraga.com",
+      "tel:+6285223000039",
+      "/kontak",
+    ])("accepts %s", async (cta_href) => {
+      const { fields } = await errorsFor(AdminContentDto, { title: "Hero", cta_href });
 
-        expect(fields).toEqual([]);
-      },
-    );
+      expect(fields).toEqual([]);
+    });
   });
 
   describe("visitor phone numbers (IB-05)", () => {
@@ -88,6 +91,28 @@ describe("DTO validators from the QA report", () => {
         message: "Saya ingin konsultasi produksi seragam.",
       });
       expect(inquiry.fields).toEqual([]);
+    });
+  });
+  describe("optional values the admin left blank or cleared", () => {
+    it("treats a blank Google email hint as not given (QA D5)", async () => {
+      const blank = await errorsFor(GoogleOAuthUrlDto, { email_hint: "  ", display_name: "" });
+      expect(blank.fields).toEqual([]);
+      expect(blank.instance.email_hint).toBeUndefined();
+      expect(blank.instance.display_name).toBeUndefined();
+
+      const invalid = await errorsFor(GoogleOAuthUrlDto, { email_hint: "bukan-email" });
+      expect(invalid.fields).toEqual(["email_hint"]);
+    });
+
+    it("accepts null to clear optional content text on edit (QA D2)", async () => {
+      const { fields, instance } = await errorsFor(AdminContentDto, {
+        cta_label: null,
+        cta_href: null,
+        subtitle: null,
+        seo_title: null,
+      });
+      expect(fields).toEqual([]);
+      expect(instance.cta_href).toBeNull();
     });
   });
 });

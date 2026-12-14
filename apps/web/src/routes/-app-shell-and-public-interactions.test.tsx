@@ -246,7 +246,17 @@ describe("app shell and public interactions", () => {
     ).toBe("true");
     mounted.unmount();
 
-    // 2) Valid input: the lead is saved first, then WhatsApp opens with the server URL.
+    // 2) Valid input: a tab is reserved inside the submit gesture (QA D6) and only gets the
+    //    server's WhatsApp URL once the lead is saved.
+    const chatTab = {
+      opener: {} as unknown,
+      closed: false,
+      location: { href: "about:blank" },
+      close() {
+        this.closed = true;
+      },
+    };
+    state.windowOpen.mockReturnValue(chatTab);
     state.leadCreate.mockResolvedValueOnce({ whatsapp_url: "https://wa.me/success" });
     mounted = render(<WhatsAppFAB />);
     await click(mounted.container.querySelector('button[aria-label="Hubungi via WhatsApp"]'));
@@ -257,16 +267,17 @@ describe("app shell and public interactions", () => {
     expect(state.leadCreate).toHaveBeenCalledWith(
       expect.objectContaining({ name: "Dimas", phone: "08123456789" }),
     );
-    expect(state.windowOpen).toHaveBeenCalledWith(
-      "https://wa.me/success",
-      "_blank",
-      "noopener,noreferrer",
-    );
+    expect(state.windowOpen).toHaveBeenCalledWith("about:blank", "_blank");
+    expect(chatTab.opener).toBeNull();
+    expect(chatTab.location.href).toBe("https://wa.me/success");
     expect(mounted.container.textContent).not.toContain("Chat via WhatsApp");
     mounted.unmount();
 
-    // 3) API failure: do NOT open WhatsApp (the lead would be lost); show the error instead.
+    // 3) API failure: do NOT open WhatsApp (the lead would be lost): the reserved tab is
+    //    closed without ever loading WhatsApp, and the error is shown instead.
     state.windowOpen.mockClear();
+    chatTab.closed = false;
+    chatTab.location.href = "about:blank";
     state.leadCreate.mockRejectedValueOnce(new Error("API mati"));
     mounted = render(<WhatsAppFAB />);
     await click(mounted.container.querySelector('button[aria-label="Hubungi via WhatsApp"]'));
@@ -274,7 +285,8 @@ describe("app shell and public interactions", () => {
     await change(mounted.container.querySelector('input[placeholder="08xxxxxxxxxx"]'), "08999123456");
     await submit(mounted.container.querySelector("form"));
 
-    expect(state.windowOpen).not.toHaveBeenCalled();
+    expect(chatTab.location.href).toBe("about:blank");
+    expect(chatTab.closed).toBe(true);
     expect(state.toastError).toHaveBeenCalledWith("Data belum terkirim", {
       description: "API mati",
     });

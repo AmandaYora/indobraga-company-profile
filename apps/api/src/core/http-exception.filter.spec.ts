@@ -112,3 +112,42 @@ describe("HttpExceptionFilter", () => {
     );
   });
 });
+
+describe("HttpExceptionFilter body-parser errors (QA A3)", () => {
+  const run = (exception: unknown) => {
+    const filter = new HttpExceptionFilter();
+    const statusMock = jest.fn().mockReturnThis();
+    const jsonMock = jest.fn();
+    const response = { status: statusMock, json: jsonMock } as unknown as Response;
+    const request = { requestId: "req_1", method: "POST", originalUrl: "/x" } as unknown as Request;
+    filter.catch(exception, host(request, response));
+    return { statusMock, jsonMock };
+  };
+
+  it("maps an oversized body to 413 PAYLOAD_TOO_LARGE instead of 500", () => {
+    const error = Object.assign(new Error("request entity too large"), {
+      status: 413,
+      statusCode: 413,
+      type: "entity.too.large",
+    });
+    const { statusMock, jsonMock } = run(error);
+    expect(statusMock).toHaveBeenCalledWith(HttpStatus.PAYLOAD_TOO_LARGE);
+    expect(jsonMock).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.objectContaining({ code: "PAYLOAD_TOO_LARGE" }) }),
+    );
+  });
+
+  it("maps malformed JSON to 400 BAD_REQUEST", () => {
+    const error = Object.assign(new SyntaxError("Unexpected token"), {
+      status: 400,
+      type: "entity.parse.failed",
+    });
+    const { statusMock } = run(error);
+    expect(statusMock).toHaveBeenCalledWith(HttpStatus.BAD_REQUEST);
+  });
+
+  it("still treats unknown errors as 500", () => {
+    const { statusMock } = run(Object.assign(new Error("boom"), { status: 404 }));
+    expect(statusMock).toHaveBeenCalledWith(HttpStatus.INTERNAL_SERVER_ERROR);
+  });
+});

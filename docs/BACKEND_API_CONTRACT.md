@@ -2101,7 +2101,7 @@ Tujuan: metadata route public bila frontend ingin mengambil metadata granular.
 | auth.login             | yes         | yes            |
 | dashboard.read         | yes         | yes            |
 | users.manage           | yes         | no             |
-| site_settings.manage   | yes         | no             |
+| site_settings.manage   | yes         | yes            |
 | content.read           | yes         | yes            |
 | content.manage         | yes         | yes            |
 | media.manage           | yes         | yes            |
@@ -2119,7 +2119,8 @@ Tujuan: metadata route public bila frontend ingin mengambil metadata granular.
 
 Catatan:
 
-- `content_editor` menjalankan least privilege (QA IB-08): mengelola konten, media, prospek, serta draf/template email, tetapi **tidak** dapat mengelola pengguna, mengubah pengaturan website, mengelola akun pengirim email, atau mengirim email. Hak akses itu hanya milik `super_admin`.
+- `content_editor` menjalankan least privilege (QA IB-08): mengelola konten, pengaturan website (brand, kontak, WhatsApp, SEO, logo), media, prospek, serta draf/template email, tetapi **tidak** dapat mengelola pengguna, mengelola akun pengirim email, atau mengirim email. Hak akses itu hanya milik `super_admin`.
+- Pengaturan website dibuka untuk `content_editor` atas permintaan pemilik (revisi atas IB-08). Setiap perubahan tetap tercatat di audit log sebagai `site-settings.update` beserta akun pelakunya.
 - Karena `users.manage` hanya dimiliki `super_admin`, aturan visibilitas lintas-role di Admin Users API (editor tidak melihat super admin) tetap ada di service sebagai lapisan pengaman tambahan.
 - Sistem selalu menjaga minimal satu akun aktif: akun sendiri dan akun aktif terakhir (peran apa pun) tidak dapat dinonaktifkan.
 

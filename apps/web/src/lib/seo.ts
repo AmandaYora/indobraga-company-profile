@@ -73,10 +73,25 @@ export function pageSeo({
   };
 }
 
+/**
+ * Serialize JSON-LD for an inline <script>. The router renders `children` as raw HTML, so
+ * admin-written text such as "</script><script>…" would break out of the tag and run
+ * (stored XSS). Escaping <, >, & and the JS line separators keeps the JSON value identical
+ * for parsers while making it inert as HTML.
+ */
+export function serializeJsonLd(item: Record<string, unknown>): string {
+  return JSON.stringify(item)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
 export function structuredDataScripts(items: Array<Record<string, unknown>>) {
   return items.map((item) => ({
     type: "application/ld+json",
-    children: JSON.stringify(item),
+    children: serializeJsonLd(item),
   }));
 }
 
